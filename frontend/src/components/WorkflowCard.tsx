@@ -1,7 +1,8 @@
 "use client";
 
+import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { Clock, Webhook, Hand, MoreVertical, Play, GitBranch } from "lucide-react";
+import { Clock, Loader2, Webhook, Hand, MoreVertical, Play, GitBranch } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
 import { Button } from "@/components/ui/button";
 import {
@@ -38,6 +39,7 @@ interface WorkflowCardProps {
 
 export function WorkflowCard({ workflow, onDelete, onToggle }: WorkflowCardProps) {
   const router = useRouter();
+  const [starting, setStarting] = useState(false);
   const triggerType = workflow.trigger_config?.type ?? "manual";
   const TriggerIcon = TRIGGER_META[triggerType]?.icon ?? Hand;
   const triggerLabel = TRIGGER_META[triggerType]?.label ?? "Manual";
@@ -45,12 +47,16 @@ export function WorkflowCard({ workflow, onDelete, onToggle }: WorkflowCardProps
 
   async function handleRun(e: React.MouseEvent) {
     e.stopPropagation();
+    setStarting(true);
     try {
       const run = await api.workflows.triggerRun(workflow.id);
       toast.success("Run triggered", { description: `${workflow.name} → ${run.id.slice(0, 8)}` });
       router.push(`/runs/${run.id}`);
-    } catch {
-      toast.error("Failed to trigger run");
+    } catch (err) {
+      toast.error("Failed to trigger run", {
+        description: err instanceof Error ? err.message : undefined,
+      });
+      setStarting(false);
     }
   }
 
@@ -127,11 +133,15 @@ export function WorkflowCard({ workflow, onDelete, onToggle }: WorkflowCardProps
         <Button
           size="sm"
           onClick={handleRun}
+          disabled={starting}
           className="h-7 gap-1 bg-violet-600 px-2.5 text-xs hover:bg-violet-500"
           data-testid={`workflow-run-${workflow.id}`}
         >
-          <Play className="h-3 w-3 fill-current" />
-          Run
+          {starting
+            ? <Loader2 className="h-3 w-3 animate-spin" />
+            : <Play className="h-3 w-3 fill-current" />
+          }
+          {starting ? "Starting…" : "Run"}
         </Button>
       </div>
     </div>

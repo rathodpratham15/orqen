@@ -28,8 +28,9 @@ celery_app.conf.update(
     task_acks_late=True,               # ack after completion, not before
     task_reject_on_worker_lost=True,   # requeue if worker dies mid-task
     worker_prefetch_multiplier=1,      # one task at a time per worker slot
-    # Results
-    result_expires=86400,              # keep results 24h
+    # Run state lives in Postgres and nothing reads Celery results. Skipping them
+    # also avoids a ~20s wait on the result backend when Redis is down.
+    task_ignore_result=True,
     # Upstash Redis TLS support (rediss:// URLs require SSL)
     broker_use_ssl={"ssl_cert_reqs": ssl.CERT_NONE} if settings.CELERY_BROKER_URL.startswith("rediss://") else None,
     redis_backend_use_ssl={"ssl_cert_reqs": ssl.CERT_NONE} if settings.CELERY_RESULT_BACKEND.startswith("rediss://") else None,

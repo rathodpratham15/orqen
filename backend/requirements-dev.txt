@@ -1,0 +1,4 @@
+# Test dependencies. Builds on the deploy set to avoid installing PyTorch.
+-r requirements-deploy.txt
+pytest==8.3.2
+pytest-asyncio==0.23.8

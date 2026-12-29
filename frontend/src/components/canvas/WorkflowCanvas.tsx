@@ -11,7 +11,7 @@
  */
 "use client";
 
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ReactFlow,
   Background,
@@ -28,6 +28,7 @@ import { Save, Play, Loader2, CheckCircle2, AlertCircle, PauseCircle } from "luc
 import { useEditorStore } from "@/stores/editor-store";
 import { useRunStore } from "@/stores/run-store";
 import { api } from "@/lib/api";
+import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 
 import { LLMNode }       from "./nodes/LLMNode";
@@ -54,6 +55,10 @@ const nodeTypes: NodeTypes = {
   memory:    MemoryNode,
 };
 
+function errorMessage(err: unknown) {
+  return err instanceof Error && err.message ? err.message : "Something went wrong";
+}
+
 interface WorkflowCanvasProps {
   workflowId: string;
 }
@@ -70,6 +75,10 @@ export function WorkflowCanvas({ workflowId }: WorkflowCanvasProps) {
   } = useEditorStore();
 
   const { startRun, handleEvent, setNodeOutputs, runStatus, approvalId, approvalMsg } = useRunStore();
+
+  // True from the click until the API accepts (or rejects) the run
+  const [starting, setStarting] = useState(false);
+  const runBusy = starting || runStatus === "running" || runStatus === "queued";
 
   // ─── Close SSE stream on unmount ───────────────────────────────────────────
   useEffect(() => {
@@ -97,22 +106,26 @@ export function WorkflowCanvas({ workflowId }: WorkflowCanvasProps) {
   );
 
   // ─── Save ───────────────────────────────────────────────────────────────────
-  async function handleSave() {
+  async function handleSave(): Promise<boolean> {
     try {
       const def = toDefinition();
       // Include name so a renamed workflow is persisted along with its definition
       await api.workflows.update(workflowId, { name: workflowName, definition: def });
       markClean();
+      return true;
     } catch (err) {
       console.error("Save failed:", err);
+      toast.error("Could not save workflow", { description: errorMessage(err) });
+      return false;
     }
   }
 
   // ─── Trigger run ────────────────────────────────────────────────────────────
   async function handleRun() {
+    setStarting(true);
     try {
-      // Save first if dirty
-      if (isDirty) await handleSave();
+      // Save first if dirty; don't run an outdated version if that fails
+      if (isDirty && !(await handleSave())) return;
 
       const run = await api.workflows.triggerRun(workflowId);
       startRun(run.id);
@@ -141,6 +154,9 @@ export function WorkflowCanvas({ workflowId }: WorkflowCanvasProps) {
       });
     } catch (err) {
       console.error("Run failed:", err);
+      toast.error("Could not start run", { description: errorMessage(err) });
+    } finally {
+      setStarting(false);
     }
   }
 
@@ -199,19 +215,19 @@ export function WorkflowCanvas({ workflowId }: WorkflowCanvasProps) {
 
         <button
           onClick={handleRun}
-          disabled={runStatus === "running" || runStatus === "queued"}
+          disabled={runBusy}
           className={cn(
             "flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-semibold transition-all",
-            runStatus === "running" || runStatus === "queued"
+            runBusy
               ? "bg-blue-600/30 text-blue-400 cursor-not-allowed"
               : "bg-purple-600 text-white hover:bg-purple-500",
           )}
         >
-          {runStatus === "running" || runStatus === "queued"
+          {runBusy
             ? <Loader2 size={13} className="animate-spin" />
             : <Play size={13} />
           }
-          {runStatus === "running" ? "Running…" : "Run"}
+          {starting ? "Starting…" : runStatus === "queued" ? "Queued…" : runStatus === "running" ? "Running…" : "Run"}
         </button>
       </div>
 
