@@ -5,10 +5,12 @@ No authentication required. The workflow_id in the URL acts as the secret.
 The workflow must have trigger_config.type == "webhook" and be active.
 """
 import uuid
+from datetime import datetime, timezone
 from fastapi import APIRouter, HTTPException, Request, status
 from api.deps import DBDep
 from models import Workflow, WorkflowRun
 from engine.executor import execute_workflow_task
+from services.queue import QUEUE_UNAVAILABLE, enqueue
 
 router = APIRouter()
 
@@ -43,6 +45,11 @@ async def receive_webhook(workflow_id: uuid.UUID, request: Request, db: DBDep):
     db.add(run)
     await db.commit()
 
-    execute_workflow_task.delay(str(run.id))
+    if not await enqueue(execute_workflow_task, str(run.id)):
+        run.status      = "failed"
+        run.error       = QUEUE_UNAVAILABLE
+        run.finished_at = datetime.now(timezone.utc)
+        await db.commit()
+        raise HTTPException(status_code=503, detail=QUEUE_UNAVAILABLE)
 
     return {"run_id": str(run.id), "status": "queued", "workflow_id": str(wf.id)}

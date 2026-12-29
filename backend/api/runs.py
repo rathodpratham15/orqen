@@ -4,6 +4,7 @@ Workflow run endpoints — trigger, status, trace, and real-time SSE stream.
 import asyncio
 import json
 import uuid
+from datetime import datetime, timezone
 from typing import Annotated, AsyncIterator
 
 import redis.asyncio as aioredis
@@ -19,6 +20,7 @@ from models import Workflow, WorkflowRun
 from schemas import TriggerRunRequest, WorkflowRunResponse
 from engine.executor import execute_workflow_task
 from api.deps import CurrentUser, DBDep
+from services.queue import QUEUE_UNAVAILABLE, enqueue
 
 router = APIRouter()
 
@@ -57,7 +59,12 @@ async def trigger_run(
     run = result.scalar_one()
 
     # Dispatch to Celery worker
-    execute_workflow_task.delay(str(run.id))
+    if not await enqueue(execute_workflow_task, str(run.id)):
+        run.status      = "failed"
+        run.error       = QUEUE_UNAVAILABLE
+        run.finished_at = datetime.now(timezone.utc)
+        await db.commit()
+        raise HTTPException(status_code=503, detail=QUEUE_UNAVAILABLE)
 
     return run
 

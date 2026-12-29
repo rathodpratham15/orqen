@@ -17,6 +17,7 @@ psycopg2-binary==2.9.9
 
 # Queue
 celery==5.4.0
+kombu==5.4.2  # newer versions reject redis 5.x
 redis==5.0.7
 
 # AI

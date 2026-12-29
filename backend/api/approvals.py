@@ -10,33 +10,45 @@ Flow:
 """
 import uuid
 from datetime import datetime, timezone
-from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, HTTPException
 from sqlalchemy import select
-from sqlalchemy.orm import selectinload
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from database import get_db
-from models import ApprovalRequest, WorkflowRun
+from api.deps import CurrentUser, DBDep
+from models import ApprovalRequest, User, Workflow, WorkflowRun
 from schemas import ApprovalRequestResponse, ResolveApprovalRequest
 from engine.executor import resume_workflow_task
+from services.queue import QUEUE_UNAVAILABLE, enqueue
 
 router = APIRouter()
 
 
-def get_current_user_id() -> str:
-    return "dev-user"
+def _owned_approvals(user: User):
+    """Select approvals belonging to workflows owned by `user`."""
+    return (
+        select(ApprovalRequest)
+        .join(WorkflowRun, ApprovalRequest.run_id == WorkflowRun.id)
+        .join(Workflow, WorkflowRun.workflow_id == Workflow.id)
+        .where(Workflow.user_id == str(user.id))
+    )
 
-UserDep = Annotated[str, Depends(get_current_user_id)]
-DBDep   = Annotated[AsyncSession, Depends(get_db)]
+
+async def _get_owned_approval(approval_id: uuid.UUID, user: User, db: DBDep) -> ApprovalRequest:
+    """Fetch an approval, or 404 if it doesn't exist or belongs to someone else."""
+    result = await db.execute(
+        _owned_approvals(user).where(ApprovalRequest.id == approval_id)
+    )
+    approval = result.scalar_one_or_none()
+    if not approval:
+        raise HTTPException(status_code=404, detail="Approval request not found")
+    return approval
 
 
 @router.get("/pending", response_model=list[ApprovalRequestResponse])
-async def list_pending_approvals(user_id: UserDep, db: DBDep):
+async def list_pending_approvals(current_user: CurrentUser, db: DBDep):
     """Return all pending approval requests for the current user."""
     result = await db.execute(
-        select(ApprovalRequest)
+        _owned_approvals(current_user)
         .where(ApprovalRequest.status == "pending")
         .order_by(ApprovalRequest.created_at.desc())
     )
@@ -44,18 +56,15 @@ async def list_pending_approvals(user_id: UserDep, db: DBDep):
 
 
 @router.get("/{approval_id}", response_model=ApprovalRequestResponse)
-async def get_approval(approval_id: uuid.UUID, db: DBDep):
-    approval = await db.get(ApprovalRequest, approval_id)
-    if not approval:
-        raise HTTPException(status_code=404, detail="Approval request not found")
-    return approval
+async def get_approval(approval_id: uuid.UUID, current_user: CurrentUser, db: DBDep):
+    return await _get_owned_approval(approval_id, current_user, db)
 
 
 @router.post("/{approval_id}/resolve", response_model=ApprovalRequestResponse)
 async def resolve_approval(
     approval_id: uuid.UUID,
     body: ResolveApprovalRequest,
-    user_id: UserDep,
+    current_user: CurrentUser,
     db: DBDep,
 ):
     """
@@ -64,9 +73,7 @@ async def resolve_approval(
     - approved → resume_workflow_task.delay(run_id, node_id)
     - rejected → mark run as failed with rejection reason
     """
-    approval = await db.get(ApprovalRequest, approval_id)
-    if not approval:
-        raise HTTPException(status_code=404, detail="Approval request not found")
+    approval = await _get_owned_approval(approval_id, current_user, db)
     if approval.status != "pending":
         raise HTTPException(
             status_code=400,
@@ -82,7 +89,7 @@ async def resolve_approval(
     # Update approval record
     approval.status      = body.decision
     approval.resolved_at = datetime.now(timezone.utc)
-    approval.resolved_by = user_id
+    approval.resolved_by = str(current_user.id)
     if body.comment:
         approval.context = {**approval.context, "comment": body.comment}
 
@@ -95,11 +102,18 @@ async def resolve_approval(
         run.status = "queued"
         await db.commit()
         # Re-enqueue from the node after the approval
-        resume_workflow_task.delay(str(run.id), approval.node_id)
+        if not await enqueue(resume_workflow_task, str(run.id), approval.node_id):
+            # Put everything back so the user can approve again later
+            approval.status      = "pending"
+            approval.resolved_at = None
+            approval.resolved_by = None
+            run.status           = "paused"
+            await db.commit()
+            raise HTTPException(status_code=503, detail=QUEUE_UNAVAILABLE)
     else:
         # Rejected — fail the run
         run.status       = "failed"
-        run.error        = f"Rejected by {user_id}: {body.comment or 'No reason given'}"
+        run.error        = f"Rejected by {current_user.email}: {body.comment or 'No reason given'}"
         run.finished_at  = datetime.now(timezone.utc)
         await db.commit()
 
