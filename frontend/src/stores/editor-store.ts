@@ -107,6 +107,11 @@ function branchEdgeProps(condition: Branch, fromConditionNode: boolean) {
   };
 }
 
+/** Selecting or measuring an element isn't an edit; neither is saved. */
+function isEdit(change: NodeChange | EdgeChange) {
+  return change.type !== "select" && change.type !== "dimensions";
+}
+
 let _nodeCounter = 1;
 function genNodeId() {
   return `node_${Date.now()}_${_nodeCounter++}`;
@@ -126,13 +131,13 @@ export const useEditorStore = create<EditorStore>((set, get) => ({
   onNodesChange: (changes) =>
     set((s) => ({
       nodes:   applyNodeChanges(changes, s.nodes) as OrqenNode[],
-      isDirty: true,
+      isDirty: s.isDirty || changes.some(isEdit),
     })),
 
   onEdgesChange: (changes) =>
     set((s) => ({
       edges:   applyEdgeChanges(changes, s.edges),
-      isDirty: true,
+      isDirty: s.isDirty || changes.some(isEdit),
     })),
 
   onConnect: (connection) =>
