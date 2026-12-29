@@ -89,6 +89,24 @@ const DEFAULT_LABELS: Record<NodeType, string> = {
   memory:    "Memory",
 };
 
+type Branch = "true" | "false" | null;
+
+const BRANCH_COLORS = { true: "#22c55e", false: "#ef4444" };
+
+/**
+ * Edge fields that depend on the branch. Condition nodes expose "true" and
+ * "false" source handles; every other node has one unnamed handle (null).
+ */
+function branchEdgeProps(condition: Branch, fromConditionNode: boolean) {
+  return {
+    sourceHandle: condition,
+    // An edge leaving a condition node without a branch is always followed.
+    label: condition ?? (fromConditionNode ? "always" : undefined),
+    style: { stroke: condition ? BRANCH_COLORS[condition] : "#3a3a55", strokeWidth: 2 },
+    data:  { condition },
+  };
+}
+
 let _nodeCounter = 1;
 function genNodeId() {
   return `node_${Date.now()}_${_nodeCounter++}`;
@@ -118,20 +136,23 @@ export const useEditorStore = create<EditorStore>((set, get) => ({
     })),
 
   onConnect: (connection) =>
-    set((s) => ({
-      edges: addEdge(
-        {
-          ...connection,
-          id:   `edge_${Date.now()}`,
-          type: "smoothstep",
-          animated: false,
-          style: { stroke: "#3a3a55", strokeWidth: 2 },
-          data: { condition: null },
-        },
-        s.edges,
-      ),
-      isDirty: true,
-    })),
+    set((s) => {
+      const handle = connection.sourceHandle;
+      const condition: Branch = handle === "true" || handle === "false" ? handle : null;
+      return {
+        edges: addEdge(
+          {
+            ...connection,
+            id:   `edge_${Date.now()}`,
+            type: "smoothstep",
+            animated: false,
+            ...branchEdgeProps(condition, false),
+          },
+          s.edges,
+        ),
+        isDirty: true,
+      };
+    }),
 
   addNode: (type, position) => {
     const id = genNodeId();
@@ -196,15 +217,17 @@ export const useEditorStore = create<EditorStore>((set, get) => ({
       },
     }));
 
+    const conditionIds = new Set(
+      def.nodes.filter((n) => n.type === "condition").map((n) => n.id),
+    );
+
     const edges: Edge[] = def.edges.map((e) => ({
       id:       e.id,
       source:   e.source,
       target:   e.target,
       type:     "smoothstep",
       animated: false,
-      label:    e.condition ?? undefined,
-      style:    { stroke: "#3a3a55", strokeWidth: 2 },
-      data:     { condition: e.condition },
+      ...branchEdgeProps(e.condition ?? null, conditionIds.has(e.source)),
     }));
 
     set({ nodes, edges, isDirty: false });
