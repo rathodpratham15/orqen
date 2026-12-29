@@ -180,7 +180,8 @@ export function BaseNode({
           {/* Expanded content */}
           {open && (
             <div className="px-3 pb-2.5">
-              <p className="text-[10px] text-zinc-300 leading-relaxed whitespace-pre-wrap break-words max-h-36 overflow-y-auto">
+              {/* nowheel/nodrag: scroll and select text here instead of zooming or moving the node */}
+              <p className="nowheel nodrag cursor-text select-text text-[10px] text-zinc-300 leading-relaxed whitespace-pre-wrap break-words max-h-36 overflow-y-auto">
                 {outputText}
               </p>
             </div>
